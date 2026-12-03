@@ -82,14 +82,15 @@ jobs:
 
           perf_p = Path("nxnative/dm/android/perf_android.c")
           perf_s = perf_p.read_text(encoding="utf-8")
-          perf_shim = """
+          # Bersihkan shim lama jika ada, lalu sisipkan setelah #include <android/native_window.h>
+          if "/* dm_android_set_frame_rate_shim */" in perf_s:
+              perf_s = perf_s.split("/* dm_android_set_frame_rate_shim */", 1)[-1]
+          anchor = "#include <android/native_window.h>"
+          perf_shim = """/* dm_android_set_frame_rate_shim */
           #include <dlfcn.h>
           #include <errno.h>
           #if __ANDROID_API__ < 30
-          #ifndef ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
-          #define ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE 0
-          #endif
-          static int32_t ANativeWindow_setFrameRate(ANativeWindow *window, float frameRate, int8_t compatibility) {
+          static int32_t dm_set_frame_rate_api29(ANativeWindow *window, float frameRate, int8_t compatibility) {
               typedef int32_t (*pfn_set_frame_rate)(ANativeWindow *, float, int8_t);
               static pfn_set_frame_rate fn;
               static int resolved;
@@ -101,11 +102,12 @@ jobs:
               errno = ENOSYS;
               return -1;
           }
+          #define ANativeWindow_setFrameRate dm_set_frame_rate_api29
           #endif
           """
-          if "dm_android_set_frame_rate_shim" not in perf_s and "ANativeWindow_setFrameRate(" in perf_s and "static int32_t ANativeWindow_setFrameRate(" not in perf_s:
-              perf_s = "/* dm_android_set_frame_rate_shim */\n" + perf_shim + "\n" + perf_s
-              perf_p.write_text(perf_s, encoding="utf-8")
+          if anchor in perf_s and "dm_set_frame_rate_api29" not in perf_s:
+              perf_s = perf_s.replace(anchor, anchor + "\n" + perf_shim, 1)
+          perf_p.write_text(perf_s, encoding="utf-8")
           EOF
       - name: Build native library and APK
         run: |

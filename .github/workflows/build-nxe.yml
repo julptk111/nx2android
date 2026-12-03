@@ -9,11 +9,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Publish nx_extract
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - name: Publish nx_extract for Android arm64
         run: |
-          dotnet publish nxnative/dm/tools/nx_extract/nx_extract.csproj -c Release -r linux-x64 --self-contained true -o out-nxe
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          dotnet publish nxnative/dm/tools/nx_extract/nx_extract.csproj -c Release -r linux-bionic-arm64 -p:PublishAot=true -p:PublishAotUsingRuntimePack=true -o out-nxe-arm64
       - uses: actions/upload-artifact@v4
         with:
-          name: nx_extract-linux-x64
-          path: out-nxe
+          name: nx_extract-android-arm64
+          path: out-nxe-arm64
           if-no-files-found: ignore

@@ -1,0 +1,26 @@
+name: Build xlate
+on:
+  workflow_dispatch:
+jobs:
+  xlate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - name: Compile check (self-contained)
+        run: dotnet publish nxnative/dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj -c Release -r linux-bionic-arm64 --self-contained -o out-sc
+      - name: NativeAOT attempt
+        continue-on-error: true
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          dotnet publish nxnative/dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj -c Release -r linux-bionic-arm64 -p:PublishAot=true -o out-aot
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xlate
+          path: |
+            out-sc
+            out-aot

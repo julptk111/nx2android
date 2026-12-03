@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -173,16 +174,28 @@ static class SwshXlate
         return false;
     }
 
-    static int Main(string[] args)
+    [UnmanagedCallersOnly(EntryPoint = "dmsh_xlate_run")]
+    public static unsafe int NativeRun(byte* jobsPathUtf8, byte* outDirUtf8)
     {
-        if (args.Length == 1 && args[0] == "--source-sha")   // first 16 digits of the sha256 of the embedded Program.cs + csproj (same convention as dmsh_chain.py)
+        try
         {
-            var asm = typeof(SwshXlate).Assembly; var ms = new MemoryStream();
-            foreach (var n in new[] { "src0", "src1" }) asm.GetManifestResourceStream(n).CopyTo(ms);
-            Console.WriteLine(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ms.ToArray()))[..16].ToLowerInvariant());
-            return 0;
+            if (jobsPathUtf8 == null || outDirUtf8 == null) return -1;
+            string jobsPath = Marshal.PtrToStringUTF8((IntPtr)jobsPathUtf8);
+            string outDir = Marshal.PtrToStringUTF8((IntPtr)outDirUtf8);
+            if (string.IsNullOrEmpty(jobsPath) || string.IsNullOrEmpty(outDir)) return -1;
+            return RunTranslation(jobsPath, outDir);
         }
-        var jobs = JsonNode.Parse(File.ReadAllText(args[0])).AsArray(); string outDir = args[1]; Directory.CreateDirectory(outDir);
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"[RED] native entry: {e.GetType().Name}: {e.Message}");
+            return -1;
+        }
+    }
+
+    static int RunTranslation(string jobsPath, string outDir)
+    {
+        var jobs = JsonNode.Parse(File.ReadAllText(jobsPath)).AsArray();
+        Directory.CreateDirectory(outDir);
         int ok = 0, bad = 0;
         foreach (JsonObject job in jobs)
         {
@@ -191,19 +204,18 @@ static class SwshXlate
             {
                 byte[] code = File.ReadAllBytes((string)job["code"]);
                 var acc = new Accessor(code, job);
-                // Job debug = false: turn off DebugMode (DebugMode skips the AST optimizer and the output is full of temporaries; semantics unchanged)
                 var flags = (job["debug"] is JsonNode dbg && !(bool)dbg ? 0 : TranslationFlags.DebugMode) | ((string)job["stage"] == "cs" ? TranslationFlags.Compute : 0);
                 var ctx = Translator.CreateContext(0, acc, new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags));
                 bool geometry = job["geometry_topology"] != null;
                 ShaderProgram p = ctx.Translate(geometry);
                 Dictionary<int, SamplerType> imageTypes = null;
-                if (acc.ImageQueryGuessed && (imageTypes = Accessor.ImageTypesOf(p)).Count > 0)   // a query on an image handle went unanswered: again with the images' types (see Accessor)
+                if (acc.ImageQueryGuessed && (imageTypes = Accessor.ImageTypesOf(p)).Count > 0)
                 {
                     acc = new Accessor(code, job, imageTypes);
                     ctx = Translator.CreateContext(0, acc, new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags));
                     p = ctx.Translate(geometry);
                 }
-                if (UsesFloat64(p.BinaryCode))   // Tears of the Kingdom 1.4.3: 30 shaders used double and failed in the Metal compiler
+                if (UsesFloat64(p.BinaryCode))
                 {
                     job["softfloat64"] = true; acc = new Accessor(code, job, imageTypes);
                     ctx = Translator.CreateContext(0, acc, new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags));
@@ -211,24 +223,77 @@ static class SwshXlate
                 }
                 if (geometry)
                 {
-                    // A fresh context: translation mutates the decoded program.
                     var reader = Translator.CreateContext(0, new Accessor(code, job, imageTypes), new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags));
                     File.WriteAllBytes(Path.Combine(outDir, key + ".reader.spv"), reader.GenerateVertexPassthroughForCompute().BinaryCode);
                 }
                 File.WriteAllBytes(Path.Combine(outDir, key + ".spv"), VertexCounterLowering.Apply(code, (string)job["stage"], p.BinaryCode, acc.Notes));
-                var res = new JsonObject
+
+                string resPath = Path.Combine(outDir, key + ".res.json");
+                using (var fs = File.Create(resPath))
+                using (var w = new Utf8JsonWriter(fs, new JsonWriterOptions { Indented = true }))
                 {
-                    ["key"] = key, ["stage"] = (string)job["stage"], ["notes"] = new JsonArray(acc.Notes.ConvertAll(n => (JsonNode)n).ToArray()),
-                    ["cbufs"] = new JsonArray(), ["sbufs"] = new JsonArray(), ["textures"] = new JsonArray(), ["images"] = new JsonArray(),
-                    ["geometry_stride"] = geometry ? ctx.GetResourceReservations().OutputSizePerInvocation : 0,
-                    ["uses_frag_coord"] = p.Info.UsesFragCoord, ["frag_out_map"] = p.Info.FragmentOutputMap,
-                };
-                foreach (var b in p.Info.CBuffers) res["cbufs"].AsArray().Add(new JsonObject { ["binding"] = b.Binding, ["slot"] = b.Slot });
-                foreach (var b in p.Info.SBuffers) res["sbufs"].AsArray().Add(new JsonObject { ["binding"] = b.Binding, ["slot"] = b.Slot, ["cb_slot"] = b.SbCbSlot, ["cb_offset"] = b.SbCbOffset, ["flags"] = (int)b.Flags });
-                foreach (var (list, name) in new[] { (p.Info.Textures, "textures"), (p.Info.Images, "images") })
-                    foreach (var t in list) res[name].AsArray().Add(new JsonObject { ["binding"] = t.Binding, ["type"] = (int)t.Type, ["format"] = t.Format.ToString(), ["cbuf_slot"] = t.CbufSlot, ["handle"] = t.HandleIndex, ["array"] = t.ArrayLength, ["separate"] = t.Separate, ["flags"] = (int)t.Flags });
-                if (acc.Fetch1D.Count > 0) { var f1 = new JsonArray(); foreach (int h in acc.Fetch1D) f1.Add(h); res["fetch1d"] = f1; }
-                File.WriteAllText(Path.Combine(outDir, key + ".res.json"), res.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                    w.WriteStartObject();
+                    w.WriteString("key", key);
+                    w.WriteString("stage", (string)job["stage"]);
+
+                    w.WriteStartArray("notes");
+                    foreach (var n in acc.Notes) w.WriteStringValue(n);
+                    w.WriteEndArray();
+
+                    w.WriteStartArray("cbufs");
+                    foreach (var b in p.Info.CBuffers)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("binding", b.Binding);
+                        w.WriteNumber("slot", b.Slot);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+
+                    w.WriteStartArray("sbufs");
+                    foreach (var b in p.Info.SBuffers)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("binding", b.Binding);
+                        w.WriteNumber("slot", b.Slot);
+                        w.WriteNumber("cb_slot", b.SbCbSlot);
+                        w.WriteNumber("cb_offset", b.SbCbOffset);
+                        w.WriteNumber("flags", (int)b.Flags);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+
+                    foreach (var (list, name) in new[] { (p.Info.Textures, "textures"), (p.Info.Images, "images") })
+                    {
+                        w.WriteStartArray(name);
+                        foreach (var t in list)
+                        {
+                            w.WriteStartObject();
+                            w.WriteNumber("binding", t.Binding);
+                            w.WriteNumber("type", (int)t.Type);
+                            w.WriteString("format", t.Format.ToString());
+                            w.WriteNumber("cbuf_slot", t.CbufSlot);
+                            w.WriteNumber("handle", t.HandleIndex);
+                            w.WriteNumber("array", t.ArrayLength);
+                            w.WriteBoolean("separate", t.Separate);
+                            w.WriteNumber("flags", (int)t.Flags);
+                            w.WriteEndObject();
+                        }
+                        w.WriteEndArray();
+                    }
+
+                    if (acc.Fetch1D.Count > 0)
+                    {
+                        w.WriteStartArray("fetch1d");
+                        foreach (int h in acc.Fetch1D) w.WriteNumberValue(h);
+                        w.WriteEndArray();
+                    }
+
+                    w.WriteNumber("geometry_stride", geometry ? ctx.GetResourceReservations().OutputSizePerInvocation : 0);
+                    w.WriteBoolean("uses_frag_coord", p.Info.UsesFragCoord);
+                    w.WriteNumber("frag_out_map", p.Info.FragmentOutputMap);
+                    w.WriteEndObject();
+                }
                 ok++;
             }
             catch (Exception e) { bad++; Console.Error.WriteLine($"[RED] {key}: {e.GetType().Name}: {e.Message.Split('\n')[0]}"); if (Environment.GetEnvironmentVariable("DMSH_STACK") != null) Console.Error.WriteLine(e.StackTrace); }
@@ -236,15 +301,25 @@ static class SwshXlate
         Console.WriteLine($"translated: {ok} ok, {bad} failed");
         return bad == 0 ? 0 : 1;
     }
+
+    static int Main(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--source-sha")
+        {
+            var asm = typeof(SwshXlate).Assembly; var ms = new MemoryStream();
+            foreach (var n in new[] { "src0", "src1" }) asm.GetManifestResourceStream(n).CopyTo(ms);
+            Console.WriteLine(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ms.ToArray()))[..16].ToLowerInvariant());
+            return 0;
+        }
+        if (args.Length < 2)
+        {
+            Console.Error.WriteLine("Usage: dmsh_xlate <job.json> <output dir>");
+            return 1;
+        }
+        return RunTranslation(args[0], args[1]);
+    }
 }
 
-// Tears of the Kingdom 1.4.3 visibility counter (one vertex shader, exact code SHA-256 below): each invocation that passes its test joins a subgroup ballot, and the
-// highest active lane adds popcount(ballot) to s1[0]. SPIRV-Cross cannot give a Metal vertex function the subgroup builtins ("Subgroup builtins are not available in
-// this type of function"), so the shader never built and its draws were skipped. Lowered to singleton groups: lane id 0 and ballot(true) = (1, 0, 0, 0), so every passing
-// invocation adds one; the atomic's result is unused, so the final sum (mod 2^32) is the same. Not a general subgroup fallback: it runs only on these analysed bytes.
-// The Android chain also needs it: the translator assumes 32-lane groups (ballot .x only) and Adreno runs 64-lane waves. Its optimized SPIR-V (no DebugMode) has the
-// ballot once per use (2) and the lane id loaded where used; every ballot(true) and lane id load is replaced the same way
-// Adapted from MacNativeGames (games/totk/tools/totk_xlate/VertexCounterLowering.cs, https://github.com/ly05010419/MacNativeGames), MIT License: dm/third_party/macnativegames/LICENSE.
 static class VertexCounterLowering
 {
     const string InstanceCodeHash = "F5F4D23149565ACD852F6B7091F64CC8CB3AA019CCB33BA3F88CED62C6D1FF7B";

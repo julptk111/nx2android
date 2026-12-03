@@ -1,0 +1,19 @@
+name: Build nx_extract
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish nx_extract
+        run: |
+          dotnet publish nxnative/dm/tools/nx_extract/nx_extract.csproj -c Release -r linux-x64 --self-contained true -o out-nxe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nx_extract-linux-x64
+          path: out-nxe
+          if-no-files-found: ignore

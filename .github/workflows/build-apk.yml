@@ -18,6 +18,10 @@ on:
         description: 'Android versionCode'
         required: true
         default: '104'
+      gfx_backend:
+        description: 'Graphics backend (null or vk)'
+        required: true
+        default: 'null'
 
 jobs:
   build-apk:
@@ -82,7 +86,6 @@ jobs:
 
           perf_p = Path("nxnative/dm/android/perf_android.c")
           perf_s = perf_p.read_text(encoding="utf-8")
-          # Bersihkan shim lama jika ada, lalu sisipkan setelah #include <android/native_window.h>
           if "/* dm_android_set_frame_rate_shim */" in perf_s:
               perf_s = perf_s.split("/* dm_android_set_frame_rate_shim */", 1)[-1]
           anchor = "#include <android/native_window.h>"
@@ -122,7 +125,7 @@ jobs:
             --release \
             --lib \
             --out out_build \
-            --gfx vk
+            --gfx "${{ inputs.gfx_backend }}"
           SO_PATH="out_build/libdmhost.so"
           test -f "$SO_PATH"
           python3 nxnative/dm/android/apk/mkapk.py \

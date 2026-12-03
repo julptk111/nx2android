@@ -42,6 +42,47 @@ jobs:
           sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34" "ndk;26.3.11579264"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/26.3.11579264" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+      - name: Compat shim for Vulkan extensions in NDK 26
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          core_p = Path("nxnative/dm/android/gfx_vk_core.c")
+          core_s = core_p.read_text(encoding="utf-8")
+          shim = """
+          #ifndef VK_KHR_vertex_attribute_divisor
+          typedef VkPhysicalDeviceVertexAttributeDivisorPropertiesEXT VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR;
+          #define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_EXT
+          #define dm_vk_divisor_non_zero_first_instance(p) (0)
+          #else
+          #define dm_vk_divisor_non_zero_first_instance(p) ((p).supportsNonZeroFirstInstance)
+          #endif
+          """
+          if "dm_vk_divisor_non_zero_first_instance" not in core_s:
+              core_s = core_s.replace(
+                  "VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR dvp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR};",
+                  shim + "\n\tVkPhysicalDeviceVertexAttributeDivisorPropertiesKHR dvp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_KHR};",
+              )
+              core_s = core_s.replace(
+                  "dvp.supportsNonZeroFirstInstance",
+                  "dm_vk_divisor_non_zero_first_instance(dvp)",
+              )
+              core_p.write_text(core_s, encoding="utf-8")
+
+          tex_p = Path("nxnative/dm/android/gfx_vk_tex.c")
+          tex_s = tex_p.read_text(encoding="utf-8")
+          if "VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR" not in tex_s:
+              pass
+          # Guard macro if missing in vulkan headers
+          guard = """
+          #ifndef VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR
+          #define VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR ((VkFormat)1000340001)
+          #endif
+          """
+          if "VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR" in tex_s and "((VkFormat)1000340001)" not in tex_s:
+              tex_s = guard + "\n" + tex_s
+              tex_p.write_text(tex_s, encoding="utf-8")
+          EOF
       - name: Build native library with build.py
         run: |
           set -e

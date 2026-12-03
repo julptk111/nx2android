@@ -1,0 +1,12 @@
+# STORY OF SEASONS: Friends of Mineral Town (0100ED400EEC2000)
+title_id	0100ed400eec2000
+program_id	0100ed400eec2000
+name	STORY OF SEASONS: Friends of Mineral Town
+build	v1.0.4	1.0.4	main=5ce05588b1d56ec0cd76423ca3e1909b	rtld=285183cac95179371cc22cec3723f882	sdk=3ae34e689d7a35f13cbf42bfd672af8b
+modules	main sdk
+romfs_marker	/common/common.lzs
+mem_reserve	0xa0000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x0

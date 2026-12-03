@@ -71,9 +71,6 @@ jobs:
 
           tex_p = Path("nxnative/dm/android/gfx_vk_tex.c")
           tex_s = tex_p.read_text(encoding="utf-8")
-          if "VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR" not in tex_s:
-              pass
-          # Guard macro if missing in vulkan headers
           guard = """
           #ifndef VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR
           #define VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR ((VkFormat)1000340001)
@@ -83,7 +80,7 @@ jobs:
               tex_s = guard + "\n" + tex_s
               tex_p.write_text(tex_s, encoding="utf-8")
           EOF
-      - name: Build native library with build.py
+      - name: Build native library and APK
         run: |
           set -e
           GAME_ID="${{ inputs.game_id }}"
@@ -92,14 +89,19 @@ jobs:
           python3 nxnative/dm/android/build.py \
             --game "$GAME_ID" \
             --ndk "$ANDROID_NDK_HOME" \
+            --api 29 \
+            --release \
+            --lib \
             --out out_build \
             --gfx vk
-          SO_PATH=$(find out_build -name "*.so" | head -n 1)
-          echo "Built SO: $SO_PATH"
+          SO_PATH="out_build/libdmhost.so"
+          test -f "$SO_PATH"
           python3 nxnative/dm/android/apk/mkapk.py \
             --package "${{ inputs.package_name }}" \
             --label "$GAME_NAME" \
+            --lib dmhost \
             --landscape \
+            --release \
             --version-name "${{ inputs.version_name }}" \
             --version-code "${{ inputs.version_code }}" \
             "$SO_PATH" \

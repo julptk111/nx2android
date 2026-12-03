@@ -1,0 +1,33 @@
+name: Build xlate AOT
+on:
+  workflow_dispatch:
+jobs:
+  xlate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - name: AOT A (host ILCompiler)
+        id: a
+        continue-on-error: true
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          P=nxnative/dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj
+          dotnet add $P package runtime.linux-x64.Microsoft.DotNet.ILCompiler --version 10.0.15
+          dotnet publish $P -c Release -r linux-bionic-arm64 -p:PublishAot=true -o out-aot
+      - name: AOT B (host and target ILCompiler)
+        if: steps.a.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          P=nxnative/dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj
+          dotnet add $P package runtime.linux-bionic-arm64.Microsoft.DotNet.ILCompiler --version 10.0.15
+          dotnet publish $P -c Release -r linux-bionic-arm64 -p:PublishAot=true -o out-aot
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xlate-aot
+          path: out-aot

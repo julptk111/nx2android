@@ -42,7 +42,7 @@ jobs:
           sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34" "ndk;26.3.11579264"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/26.3.11579264" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-      - name: Compat shim for Vulkan extensions in NDK 26
+      - name: Compat shim for Vulkan extensions and API 29 in NDK 26
         run: |
           python3 - <<'EOF'
           from pathlib import Path
@@ -79,6 +79,33 @@ jobs:
           if "VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR" in tex_s and "((VkFormat)1000340001)" not in tex_s:
               tex_s = guard + "\n" + tex_s
               tex_p.write_text(tex_s, encoding="utf-8")
+
+          perf_p = Path("nxnative/dm/android/perf_android.c")
+          perf_s = perf_p.read_text(encoding="utf-8")
+          perf_shim = """
+          #include <dlfcn.h>
+          #include <errno.h>
+          #if __ANDROID_API__ < 30
+          #ifndef ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+          #define ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE 0
+          #endif
+          static int32_t ANativeWindow_setFrameRate(ANativeWindow *window, float frameRate, int8_t compatibility) {
+              typedef int32_t (*pfn_set_frame_rate)(ANativeWindow *, float, int8_t);
+              static pfn_set_frame_rate fn;
+              static int resolved;
+              if (!resolved) {
+                  fn = (pfn_set_frame_rate)dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
+                  resolved = 1;
+              }
+              if (fn) return fn(window, frameRate, compatibility);
+              errno = ENOSYS;
+              return -1;
+          }
+          #endif
+          """
+          if "dm_android_set_frame_rate_shim" not in perf_s and "ANativeWindow_setFrameRate(" in perf_s and "static int32_t ANativeWindow_setFrameRate(" not in perf_s:
+              perf_s = "/* dm_android_set_frame_rate_shim */\n" + perf_shim + "\n" + perf_s
+              perf_p.write_text(perf_s, encoding="utf-8")
           EOF
       - name: Build native library and APK
         run: |

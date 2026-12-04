@@ -17,6 +17,18 @@ static void set_dynamic(VkCommandBuffer cb) {
     int fresh = bc_fresh();
     float x = S.vp[0][0], y = S.vp[0][1], w = S.vp[0][2], h = S.vp[0][3];
     if (w == 0 && h == 0) { w = (float)S.pass_w; h = (float)S.pass_h; }
+    {
+        static int max_h = -1;
+        if (max_h < 0) {
+            const char *e = getenv("DM_VK_MAX_H");
+            max_h = (e && atoi(e) > 0) ? atoi(e) : 0;
+        }
+        if (max_h > 0 && h > (float)max_h) {
+            float sc = (float)max_h / h;
+            w *= sc;
+            h = (float)max_h;
+        }
+    }
     VkViewport vp = {x, y, w, h, S.dnear, S.dfar};
     if (g_lower_left && !g_flipy) { vp.y = (float)S.pass_h - y; vp.height = -h; }   // lower-left viewports count y from the bottom
     else if (!g_lower_left && g_flipy) { vp.y = y + h; vp.height = -h; }        // clip space y up over the same top-left rectangle

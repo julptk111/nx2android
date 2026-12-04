@@ -69,7 +69,23 @@ static uint32_t *spv_vertex_signedness(const uint32_t *w, uint32_t nw, uint64_t 
         uint32_t n = w[i] >> 16, op = w[i] & 65535, at = no;
         memcpy(out + no, w + i, n * 4); no += n;
         if ((op == 65 || op == 66) && changed[w[i+2]]) out[at+1] = changed[w[i+2]];
-        if (op == 61 && n >= 4 && w[i+3] < old && changed[w[i+3]]) {
+        if (op == 61 && n >= 4 && w[i+3] < old && (changed[w[i+3]] || (loc[w[i+3]] & mflip))) {
+            if (!changed[w[i+3]]) {
+                uint32_t vty = 0;
+                for (uint32_t g = 0; g + 3 < ng; ) {
+                    uint32_t gn = globals[g] >> 16, gop = globals[g] & 65535;
+                    if (!gn || g + gn > ng) break;
+                    if (gop == 59 && globals[g + 2] == w[i+3]) { vty = globals[g + 1]; break; }
+                    g += gn;
+                }
+                if (vty) {
+                    uint32_t p = spv_vflip_to(vty, ty, &bound, dec, &nd, 0);
+                    if (!p) goto fail;
+                    changed[w[i+3]] = p; cvt[w[i+3]] = 0;
+                }
+            }
+        }
+        if (0 && op == 61 && n >= 4 && w[i+3] < old && changed[w[i+3]]) {
             uint32_t value = bound++, nt = ty[changed[w[i+3]]].b;
             out[at+1] = nt; out[at+2] = value;
             // back to the type the shader loads: OpBitcast (124) for a flipped int, OpConvertUToF (112) / OpConvertSToF (111) for a scaled float

@@ -269,6 +269,9 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     if (stg[0]) xo[0] = (stg[2] ? stg[2]->in_locs : fs ? fs->in_locs : 0) & ~stg[0]->out_locs;
     if (stg[2]) xo[2] = (fs ? fs->in_locs : 0) & ~stg[2]->out_locs;
     uint64_t vi_flip = vi_scaled;
+    { static int fix_loc3 = -1;
+      if (fix_loc3 < 0) { const char *e = getenv("DM_VK_FIX_SKIN_LOC3"); fix_loc3 = e && atoi(e) > 0; }
+      if (fix_loc3 && stg[0] && stg[0]->key == 0x3c8dabbbb24d2ab3ULL) vi_flip |= (1ull << 3); }
     if (stg[0]) for (uint32_t a = 0; a < k->nattr; a++) {
         uint32_t l = k->attr[a].loc; int kind = vertex_integer_kind((VkFormat)k->attr[a].fmt);
         if ((kind == 2 && (stg[0]->local[1] >> l & 1)) || (kind == 1 && (stg[0]->local[2] >> l & 1))) vi_flip |= 1u << l;

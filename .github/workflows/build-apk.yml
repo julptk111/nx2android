@@ -31,6 +31,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Setup Android SDK & NDK
         run: |
           set -e
@@ -112,6 +115,23 @@ jobs:
               perf_s = perf_s.replace(anchor, anchor + "\n" + perf_shim, 1)
           perf_p.write_text(perf_s, encoding="utf-8")
           EOF
+      - name: Build dmsh_xlate and Vulkan shader bundle (shaders.dmsv)
+        run: |
+          set -e
+          GAME_ID="${{ inputs.game_id }}"
+          PKG_DIR="nxnative/dm/games/${GAME_ID}/shader_pkg"
+          mkdir -p out_build
+          if [ -d "$PKG_DIR" ]; then
+            dotnet build nxnative/dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj -c Release -o out_xlate
+            test -f out_xlate/dmsh_xlate.dll
+            DM_GAME="$GAME_ID" python3 nxnative/dm/android/tools/shader_vk.py \
+              "$PKG_DIR" \
+              "out_build/shaders.dmsv" \
+              --xlate out_xlate/dmsh_xlate.dll
+            ls -lh out_build/shaders.dmsv
+          else
+            echo "No shader_pkg at $PKG_DIR; skipping shaders.dmsv"
+          fi
       - name: Build native library and APK
         run: |
           set -e
@@ -141,5 +161,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: apk-${{ inputs.game_id }}
-          path: out_build/*.apk
+          path: |
+            out_build/*.apk
+            out_build/shaders.dmsv
           if-no-files-found: ignore

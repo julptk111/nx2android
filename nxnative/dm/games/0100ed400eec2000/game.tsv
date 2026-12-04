@@ -10,3 +10,5 @@ mem_alias	0x10000000
 mem_stack	0x10000000
 app_pool	0xCD500000
 sys_resource	0x0
+shader_groups	/resource/shader/=shader /=romfs
+shader_note	STORY OF SEASONS: Friends of Mineral Town shaders

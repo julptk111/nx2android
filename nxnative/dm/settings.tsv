@@ -411,3 +411,4 @@ DM_WINDOW	str		debug,ios	?	front_mac.m
 DM_XV_FILE	str		debug,ios	?	nvn_mtl.m	
 DM_YIELD_BACKOFF	str	250	profile	start	hle_thread.c	back off after this many ms of repeated yields (ms[:start ms]); 0 = plain spin
 DM_YIELD_WATCH	str		debug	start	hle_thread.c	yield watchdog, also in release builds: a guest thread that yields this many times a second or more (default 12000, above the busiest normal yielder seen) for 30 s logs a `[RED] yield watchdog` line with its backtrace and every guest thread's wait and backtrace (as the `threads` ctl line), again aft
+DM_VK_MAX_H	int	0	debug	start	gfx_vk_exec_draws.inc	max viewport height cap (e.g. 360); scales width proportionally when exceeded
